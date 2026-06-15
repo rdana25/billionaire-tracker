@@ -1,65 +1,115 @@
-import Image from "next/image";
+'use client'
 
-export default function Home() {
+import { useState, useEffect, useCallback } from 'react'
+import { HeroTracker } from '@/components/HeroTracker'
+import { BillionaireRow } from '@/components/BillionaireRow'
+import { WealthTicker } from '@/components/WealthTicker'
+import { getInitialBillionaires, simulateTick, type Billionaire } from '@/lib/billionaires'
+
+const TICK_MS = 15_000
+
+export default function Page() {
+  const [billionaires, setBillionaires] = useState<Billionaire[]>(getInitialBillionaires)
+  const [time, setTime] = useState<string>('')
+
+  const tick = useCallback(() => {
+    setBillionaires(prev => simulateTick(prev))
+    setTime(
+      new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    )
+  }, [])
+
+  useEffect(() => {
+    setTime(
+      new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    )
+
+    const first = setTimeout(tick, 2000)
+    const interval = setInterval(tick, TICK_MS)
+
+    let cleanup: (() => void) | undefined
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+
+    if (url && key) {
+      import('@supabase/supabase-js').then(({ createClient }) => {
+        const client = createClient(url, key)
+        const channel = client
+          .channel('billionaires-live')
+          .on(
+            'postgres_changes',
+            { event: 'UPDATE', schema: 'public', table: 'billionaires' },
+            payload => {
+              setBillionaires(prev =>
+                prev.map(b => (b.id === payload.new.id ? { ...b, ...payload.new } : b))
+              )
+            }
+          )
+          .subscribe()
+        cleanup = () => { channel.unsubscribe() }
+      })
+    }
+
+    return () => {
+      clearTimeout(first)
+      clearInterval(interval)
+      cleanup?.()
+    }
+  }, [tick])
+
+  const elon = billionaires[0]
+  const ticker = billionaires.slice(1) // ranks 2–10 for the bottom scroll
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    // pb-9 = 36px ticker height so content isn't hidden behind it
+    <main className="pb-9">
+      {/* Hero — Elon Musk, full viewport */}
+      <HeroTracker billionaire={elon} />
+
+      {/* Top 10 list */}
+      <section
+        className="max-w-2xl mx-auto px-4 sm:px-6 pb-24"
+        style={{ borderTop: '1px solid #0d0d0d' }}
+      >
+        <div className="flex items-center justify-between py-6">
+          <p
+            className="font-mono text-[10px] tracking-[0.35em] uppercase"
+            style={{ color: '#444' }}
+          >
+            The Wealthiest
           </p>
+          {time && (
+            <p className="font-mono text-[10px] tracking-wider" style={{ color: '#333' }}>
+              {time}
+            </p>
+          )}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
-  );
+
+        {billionaires.map((b, i) => (
+          <BillionaireRow key={b.id} billionaire={b} rank={i + 1} />
+        ))}
+
+        <p
+          className="font-mono text-[10px] text-center mt-12 leading-relaxed"
+          style={{ color: '#252525' }}
+        >
+          Estimates based on Forbes / Bloomberg public data · Simulated in real time
+          <br />
+          Not financial advice · To update values edit{' '}
+          <code className="text-[#333]">lib/billionaires.ts</code>
+        </p>
+      </section>
+
+      {/* Fixed bottom ticker — ranks 2–10 scrolling right to left */}
+      <WealthTicker billionaires={ticker} />
+    </main>
+  )
 }
